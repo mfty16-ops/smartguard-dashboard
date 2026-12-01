@@ -1,0 +1,404 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>SmartGuard Dashboard</title>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+<style>
+* {
+  box-sizing: border-box;
+  font-family: Arial, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 20px;
+  background: #101827;
+  color: white;
+}
+
+.container {
+  max-width: 500px;
+  margin: auto;
+}
+
+.card {
+  background: #1e293b;
+  border-radius: 14px;
+  padding: 18px;
+  margin-bottom: 15px;
+}
+
+h1 {
+  font-size: 25px;
+}
+
+.status {
+  font-size: 20px;
+  font-weight: bold;
+  margin-top: 10px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+button {
+  border: none;
+  border-radius: 9px;
+  padding: 13px;
+  margin: 4px 2px;
+  cursor: pointer;
+  font-weight: bold;
+  background: #334155;
+  color: white;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+.green {
+  background: #15803d;
+}
+
+.red {
+  background: #b91c1c;
+}
+
+.blue {
+  background: #1d4ed8;
+}
+
+.orange {
+  background: #c2410c;
+}
+
+#connection {
+  color: #facc15;
+}
+
+#log {
+  max-height: 150px;
+  overflow-y: auto;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>SMARTGUARD</h1>
+<p>IoT Security Monitoring System</p>
+
+<div class="card">
+  <h3>Connection Status</h3>
+  <div id="connection">Connecting...</div>
+</div>
+
+<div class="grid">
+
+  <div class="card">
+    <h3>Motion Sensor</h3>
+    <div class="status" id="motion">UNKNOWN</div>
+  </div>
+
+  <div class="card">
+    <h3>Alarm Status</h3>
+    <div class="status" id="alarm">UNKNOWN</div>
+  </div>
+
+  <div class="card">
+    <h3>Security Status</h3>
+    <div class="status" id="armed">UNKNOWN</div>
+  </div>
+
+  <div class="card">
+    <h3>Operating Mode</h3>
+    <div class="status" id="mode">UNKNOWN</div>
+  </div>
+
+</div>
+
+<div class="card">
+
+<h3>Operating Mode Control</h3>
+
+<button class="blue" onclick="sendCommand('mode','AUTO')">
+AUTO MODE
+</button>
+
+<button class="orange" onclick="sendCommand('mode','MANUAL')">
+MANUAL MODE
+</button>
+
+</div>
+
+<div class="card">
+
+<h3>Security Control</h3>
+
+<button class="green" onclick="sendCommand('armed','ON')">
+ARM SYSTEM
+</button>
+
+<button class="red" onclick="sendCommand('armed','OFF')">
+DISARM SYSTEM
+</button>
+
+</div>
+
+<div class="card">
+
+<h3>Manual Alarm Control</h3>
+
+<button class="red" onclick="sendCommand('alarm','ON')">
+ACTIVATE ALARM
+</button>
+
+<button class="green" onclick="sendCommand('alarm','OFF')">
+STOP ALARM
+</button>
+
+<button class="blue" onclick="sendCommand('reset','1')">
+RESET ALARM
+</button>
+
+</div>
+
+<div class="card">
+
+<h3>Event History</h3>
+<div id="log">Waiting for events...</div>
+
+</div>
+
+</div>
+
+<script>
+
+// ==================================
+// MQTT CONFIGURATION
+// ==================================
+
+const DEVICE_ID = "smartguard/demo_farras_9x31";
+
+const TOPIC_STATE = DEVICE_ID + "/state";
+const TOPIC_EVENT = DEVICE_ID + "/event";
+
+const TOPIC_MODE = DEVICE_ID + "/cmd/mode";
+const TOPIC_ARMED = DEVICE_ID + "/cmd/armed";
+const TOPIC_ALARM = DEVICE_ID + "/cmd/alarm";
+const TOPIC_RESET = DEVICE_ID + "/cmd/reset";
+
+// ==================================
+// MQTT CONNECTION
+// ==================================
+
+const client = mqtt.connect(
+  "wss://broker.hivemq.com:8884/mqtt",
+  {
+    clientId: "SmartGuard-Web-" +
+      Math.random().toString(16).substring(2),
+    clean: true,
+    connectTimeout: 10000,
+    reconnectPeriod: 3000
+  }
+);
+
+// ==================================
+// CONNECTION STATUS
+// ==================================
+
+client.on("connect", function() {
+
+  document.getElementById("connection").innerText =
+    "CONNECTED";
+
+  client.subscribe(TOPIC_STATE);
+  client.subscribe(TOPIC_EVENT);
+
+  addLog("Connected to MQTT broker");
+
+});
+
+client.on("offline", function() {
+  document.getElementById("connection").innerText =
+    "OFFLINE";
+});
+
+client.on("reconnect", function() {
+  document.getElementById("connection").innerText =
+    "RECONNECTING...";
+});
+
+client.on("error", function(error) {
+  console.log(error);
+});
+
+// ==================================
+// RECEIVE MQTT DATA
+// ==================================
+
+client.on("message", function(topic, message) {
+
+  const data = message.toString();
+
+  // SYSTEM STATE
+
+  if (topic === TOPIC_STATE) {
+
+    try {
+
+      const state = JSON.parse(data);
+
+      document.getElementById("motion").innerText =
+        state.motion ? "DETECTED" : "CLEAR";
+
+      document.getElementById("alarm").innerText =
+        state.alarm ? "ACTIVE" : "INACTIVE";
+
+      document.getElementById("armed").innerText =
+        state.armed ? "ARMED" : "DISARMED";
+
+      document.getElementById("mode").innerText =
+        state.mode;
+
+    } catch(error) {
+      console.log("Invalid state data", error);
+    }
+
+  }
+
+  // EVENT NOTIFICATION
+
+  if (topic === TOPIC_EVENT) {
+
+    addLog(data);
+
+    if (data === "MOTION_DETECTED") {
+
+      showNotification(
+        "SECURITY WARNING!",
+        "Gerakan terdeteksi oleh sensor PIR!"
+      );
+
+    }
+
+  }
+
+});
+
+// ==================================
+// SEND COMMAND
+// ==================================
+
+function sendCommand(type, value) {
+
+  if (!client.connected) {
+    alert("MQTT belum terhubung!");
+    return;
+  }
+
+  const topics = {
+    mode: TOPIC_MODE,
+    armed: TOPIC_ARMED,
+    alarm: TOPIC_ALARM,
+    reset: TOPIC_RESET
+  };
+
+  const topic = topics[type];
+
+  if (!topic) return;
+
+  client.publish(topic, value);
+
+  addLog("Command: " + type + " = " + value);
+
+}
+
+// ==================================
+// BROWSER NOTIFICATION
+// ==================================
+
+async function requestNotification() {
+
+  if (!("Notification" in window)) {
+    alert("Browser tidak mendukung notifikasi");
+    return;
+  }
+
+  const permission =
+    await Notification.requestPermission();
+
+  if (permission === "granted") {
+    new Notification("SmartGuard", {
+      body: "Notifikasi berhasil diaktifkan."
+    });
+  }
+
+}
+
+// ==================================
+// DISPLAY NOTIFICATION
+// ==================================
+
+function showNotification(title, body) {
+
+  if ("Notification" in window &&
+      Notification.permission === "granted") {
+
+    new Notification(title, {
+      body: body
+    });
+
+  }
+
+}
+
+// ==================================
+// EVENT HISTORY
+// ==================================
+
+function addLog(message) {
+
+  const log = document.getElementById("log");
+
+  const item = document.createElement("p");
+
+  item.textContent =
+    new Date().toLocaleTimeString() + " - " + message;
+
+  log.prepend(item);
+
+}
+
+// Ask notification permission after
+// the user explicitly interacts with page.
+
+document.addEventListener("click", function firstClick() {
+
+  if ("Notification" in window &&
+      Notification.permission === "default") {
+
+    requestNotification();
+
+  }
+
+}, { once: true });
+
+</script>
+
+</body>
+</html>
